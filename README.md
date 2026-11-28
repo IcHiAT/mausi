@@ -1,5 +1,9 @@
 # Mausi
 
+[![Download](https://img.shields.io/github/v/release/IcHiAT/mausi?label=Download&style=for-the-badge&color=2ea44f)](https://github.com/IcHiAT/mausi/releases/latest)
+
+**Windows** `Mausi.exe` – eine Datei, keine Installation. Hinweise zum Start unter [Download und Start](#download-und-start).
+
 Kleines Programm in Rust, das DPI und Abfragerate (Hz) von Logitech-Mäusen setzt, ganz ohne G HUB. Es spricht direkt das HID++-Protokoll der Maus. Die exe ist rund 470 KB groß und braucht im Tray etwa 10 MB RAM.
 
 Getestet mit der **PRO X Superlight 2** („PRO X 2“) am LIGHTSPEED-Empfänger (046D:C54D). Andere Logitech-Mäuse können funktionieren (siehe unten), sind aber nicht geprüft.
