@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.10 (01.12.2026)
+
+- Behoben: Auf manchen Rechnern stockte die Maus und im Headset piepte es. Fand Mausi keine Maus oder blieb ein Empfänger ohne Maus, suchte es alle 30 Sekunden und bei jedem An- oder Abstecken neu und fragte dabei *alle* Logitech-Geräte ab, auch Headsets. Jetzt fragt Mausi nur Geräte ab, die Windows als Maus führt, sucht höchstens alle 10 Sekunden und wartet nach jeder vergeblichen Suche länger (bis 16 Minuten).
+- Neu: Autoupdate. Mausi sieht einmal am Tag auf GitHub nach einer neuen Version, lädt sie und prüft die Prüfsumme. Installiert wird erst, wenn kein Spiel läuft und eine Minute lang niemand Maus oder Tastatur benutzt; danach zeigt Mausi kurz, was neu ist. Unter „Einstellungen“ gibt es „Nach Update suchen“ und den Haken „Autoupdate“ zum Abschalten. Einmalig: 0.2.10 muss noch von Hand geladen werden, ab dann geht es von selbst.
+
 ## 0.2.9 (23.11.2026)
 
 - Behoben: Nach einem Klick auf einen DPI- oder Hz-Wert im Traymenü reagierten Maus und Tastatur nicht mehr, bis der PC ausgeschaltet wurde. Mausi stellte die Maus ein, während das Menü noch offen war. Das Menü hält Maus und Tastatur fest, und hing die Maus kurz, war das ganze System blockiert. Jetzt schließt sich das Menü erst, dann stellt Mausi den Wert ein. Schalter und Vollbild-Werte (ohne laufendes Spiel) bleiben wie bisher bei offenem Menü klickbar.

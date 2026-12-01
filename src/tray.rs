@@ -4,6 +4,7 @@
 use crate::design;
 use crate::hidpp::{self, Fremd, Maus, Platz};
 use crate::startmenue;
+use crate::update;
 use crate::zustand;
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
@@ -13,7 +14,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::{CreateFontIndirectW, InvalidateRect, HFONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, SetFocus, LASTINPUTINFO};
 use windows_sys::Win32::UI::Input::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -33,6 +34,8 @@ const ID_STARTMENUE: usize = 12;
 const ID_MESSEN: usize = 13;
 /// Design hell (ID_DESIGN = dunkel)
 const ID_HELL: usize = 14;
+const ID_UPDATE: usize = 15;
+const ID_UPDATE_AUTO: usize = 16;
 const ID_SYMBOL: usize = 5000;
 // Menüpunkte je Maus: GERAET * (Nummer + 1) + lokale ID
 const GERAET: usize = 10000;
@@ -172,6 +175,18 @@ thread_local! {
     static MESSEN: Cell<bool> = Cell::new(false);
     /// Prozess des Spiels, für das die Einblendung beim Start schon kam (0 = keins)
     static SPIEL_GEZEIGT: Cell<u32> = Cell::new(0);
+    /// Beginn der letzten Suche (zum Bremsen)
+    static LETZTE_SUCHE: Cell<Option<Instant>> = Cell::new(None);
+    /// Suchen in Folge ohne Erfolg: die regelmäßige Suche wartet dann immer länger (30 s bis 16 min)
+    static VERGEBLICH: Cell<u32> = Cell::new(0);
+}
+
+/// Mindestabstand zwischen zwei Suchen nach An- oder Abstecken
+const SUCHE_ABSTAND_MS: u64 = 10_000;
+
+/// Seit dem Beginn der letzten Suche vergangen (ms), sehr groß, wenn noch nie gesucht wurde
+fn seit_suche_ms() -> u64 {
+    LETZTE_SUCHE.get().map_or(u64::MAX, |t| t.elapsed().as_millis() as u64)
 }
 
 /// Ergebnis der Suche aus dem Hintergrund-Thread
@@ -185,6 +200,7 @@ fn suche_starten() {
     if laeuft {
         return;
     }
+    LETZTE_SUCHE.set(Some(Instant::now()));
     let hwnd = HAUPT.get() as isize;
     std::thread::spawn(move || {
         *GEFUNDEN.lock().unwrap() = Some(hidpp::suchen_mit_luecke());
@@ -216,6 +232,8 @@ fn suche_uebernehmen() {
         neu.truncate(MAX_GERAETE);
         a.geraete = neu;
         a.fremde = hidpp::fremde();
+        let erfolglos = a.geraete.is_empty() || a.luecke;
+        VERGEBLICH.set(if erfolglos { VERGEBLICH.get().saturating_add(1) } else { 0 });
     });
 }
 
@@ -1615,6 +1633,14 @@ unsafe fn menu_zeigen_innen(hwnd: HWND, p: POINT) -> bool {
     AppendMenuW(einst, MF_STRING | auto, ID_AUTO, w("Mit Windows starten").as_ptr());
     let im_startmenue = startmenue::vorhanden("Mausi");
     AppendMenuW(einst, MF_STRING | if im_startmenue { MF_CHECKED } else { 0 }, ID_STARTMENUE, w("Im Startmenü anzeigen").as_ptr());
+    AppendMenuW(einst, MF_SEPARATOR, 0, null());
+    let update_text = match update::zustand() {
+        update::Zustand::Bereit(v) => format!("Update auf v{v} installieren"),
+        update::Zustand::NurSeite(v) => format!("Update v{v} herunterladen …"),
+        _ => "Nach Update suchen".to_string(),
+    };
+    AppendMenuW(einst, MF_STRING, ID_UPDATE, w(&update_text).as_ptr());
+    AppendMenuW(einst, MF_STRING | if update_auto() { MF_CHECKED } else { 0 }, ID_UPDATE_AUTO, w("Autoupdate").as_ptr());
     // Design für Menü, Eingabefeld, Hinweise und Einblendung
     let schwarz = design::schwarz();
     let ds = CreatePopupMenu();
@@ -1681,6 +1707,18 @@ unsafe fn menu_zeigen_innen(hwnd: HWND, p: POINT) -> bool {
             suche_starten();
             Ok(())
         }
+        ID_UPDATE => {
+            match update::zustand() {
+                update::Zustand::Bereit(_) => update_installieren(hwnd, true),
+                update::Zustand::NurSeite(_) => seite_oeffnen(update::SEITE),
+                _ => update::jetzt_pruefen(),
+            }
+            return false;
+        }
+        ID_UPDATE_AUTO => {
+            zustand::merken(UPDATE_AUTO, if update_auto() { Some(0) } else { None });
+            return false;
+        }
         ID_DESIGN | ID_HELL => {
             design::setzen(cmd == ID_DESIGN);
             Ok(())
@@ -1720,6 +1758,98 @@ unsafe fn menu_zeigen_innen(hwnd: HWND, p: POINT) -> bool {
         None => {}
     }
     false
+}
+
+// ---------- Update ----------
+
+const UPDATE_AUTO: &str = "update_auto";
+const UPDATE_GEPRUEFT: &str = "update_geprueft";
+
+/// Autoupdate ist an, solange nicht `update_auto=0` gespeichert ist
+fn update_auto() -> bool {
+    zustand::lesen(UPDATE_AUTO) != Some(0)
+}
+
+unsafe fn seite_oeffnen(url: &str) {
+    ShellExecuteW(null_mut(), w("open").as_ptr(), w(url).as_ptr(), null(), null(), SW_SHOWNORMAL);
+}
+
+/// Tauscht die exe (siehe update.rs) und beendet Mausi; die neue exe startet von selbst.
+/// `melden`: Fehler als Meldung zeigen (bei Klick); beim automatischen Update still bleiben.
+unsafe fn update_installieren(hwnd: HWND, melden: bool) {
+    match update::installieren() {
+        Ok(()) => {
+            DestroyWindow(hwnd);
+        }
+        Err(e) => {
+            *update::ZUSTAND.lock().unwrap() = update::Zustand::Fehler(e.clone());
+            if melden {
+                meldung(hwnd, &format!("Update fehlgeschlagen: {e}"), MB_OK | MB_ICONWARNING);
+            }
+        }
+    }
+}
+
+unsafe fn meldung(hwnd: HWND, text: &str, art: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    MessageBoxW(hwnd, w(text).as_ptr(), w("Mausi").as_ptr(), art | MB_SETFOREGROUND)
+}
+
+/// Ergebnis einer Prüfung: Zeitpunkt merken; bei Klick auf „Nach Update suchen“ Bescheid geben.
+unsafe fn update_ergebnis(hwnd: HWND, manuell: bool, ok: bool) {
+    if ok {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        zustand::merken(UPDATE_GEPRUEFT, Some(t as u32));
+    }
+    if !manuell {
+        return; // automatisch: auto_update installiert, sobald niemand stört; sonst steht es im Menü
+    }
+    match update::zustand() {
+        update::Zustand::Aktuell => {
+            meldung(hwnd, concat!("Mausi v", env!("CARGO_PKG_VERSION"), " ist aktuell."), MB_OK | MB_ICONINFORMATION);
+        }
+        update::Zustand::Fehler(e) => {
+            meldung(hwnd, &format!("Update-Prüfung fehlgeschlagen: {e}"), MB_OK | MB_ICONWARNING);
+        }
+        update::Zustand::Bereit(v) => {
+            if meldung(hwnd, &format!("Mausi v{v} ist da. Jetzt installieren?"), MB_YESNO | MB_ICONQUESTION) == IDYES {
+                update_installieren(hwnd, true);
+            }
+        }
+        update::Zustand::NurSeite(v) => {
+            let text = format!("Mausi v{v} ist da, kann sich in diesem Ordner aber nicht selbst ersetzen. Downloadseite öffnen?");
+            if meldung(hwnd, &text, MB_YESNO | MB_ICONQUESTION) == IDYES {
+                seite_oeffnen(update::SEITE);
+            }
+        }
+        update::Zustand::Unbekannt => {}
+    }
+}
+
+/// Bereitliegendes Update still installieren: Autoupdate an, kein Spiel/Vollbild, kein Menü offen,
+/// seit mindestens einer Minute keine Eingabe. So verliert niemand mitten im Spiel seine DPI.
+unsafe fn auto_update(hwnd: HWND, vollbild: bool) {
+    if vollbild || im_spiel() || MENU_OFFEN.get() || !EINGABE.get().is_null() || !update_auto() {
+        return;
+    }
+    if !matches!(update::zustand(), update::Zustand::Bereit(_)) {
+        return;
+    }
+    let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if GetLastInputInfo(&mut li) == 0 {
+        return;
+    }
+    let leerlauf = windows_sys::Win32::System::SystemInformation::GetTickCount().wrapping_sub(li.dwTime);
+    if leerlauf >= 60_000 {
+        PostMessageW(hwnd, update::WM_UPDATE_INSTALLIEREN, 0, 0);
+    }
+}
+
+/// Nach einem Update einmal zeigen, was neu ist (eigener Thread, Mausi läuft weiter)
+fn neuerungen_zeigen() {
+    std::thread::spawn(|| unsafe {
+        let text = format!("Mausi wurde auf v{} aktualisiert.\n\n{}", env!("CARGO_PKG_VERSION"), update::NEUES.join("\n"));
+        MessageBoxW(null_mut(), w(&text).as_ptr(), w("Mausi – Neuerungen").as_ptr(), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    });
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1773,19 +1903,39 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER if wp == TIMER_GERAETE => {
             KillTimer(hwnd, TIMER_GERAETE);
-            suche_starten();
+            // Höchstens alle 10 s: Meldet ein Gerät ständig An/Ab, soll Mausi es nicht dauernd anfragen
+            let seit = seit_suche_ms();
+            if seit < SUCHE_ABSTAND_MS {
+                SetTimer(hwnd, TIMER_GERAETE, (SUCHE_ABSTAND_MS - seit) as u32, None);
+            } else {
+                suche_starten();
+            }
             0
         }
         WM_TIMER if wp == TIMER_SUCHE => {
             // Keine Maus verbunden oder ein Empfänger ohne Maus (z. B. Funkmaus erst später
             // eingeschaltet oder beim Start zu tief geschlafen): regelmäßig nachsehen
-            if !MENU_OFFEN.get() && APP.with(|c| { let a = c.borrow(); a.geraete.is_empty() || a.luecke }) {
+            // Bleibt die Suche erfolglos (fremder Rechner, Empfänger nur mit Tastatur), immer seltener:
+            // 30 s, 1, 2, 4, 8, höchstens 16 min
+            let warten = 30_000u64 << VERGEBLICH.get().saturating_sub(1).min(5);
+            if !MENU_OFFEN.get() && seit_suche_ms() >= warten.saturating_sub(1000)
+                && APP.with(|c| { let a = c.borrow(); a.geraete.is_empty() || a.luecke })
+            {
                 suche_starten();
             }
             0
         }
+        update::WM_UPDATE => {
+            update_ergebnis(hwnd, wp != 0, lp != 0);
+            0
+        }
+        update::WM_UPDATE_INSTALLIEREN => {
+            update_installieren(hwnd, false);
+            0
+        }
         WM_TIMER if wp == TIMER_VOLL => {
             let an = vollbild_erkannt();
+            auto_update(hwnd, an);
             let gewechselt = spiel_wechseln(an);
             // Beim Betreten nur einmal pro Spiel einblenden: Alt-Tab oder ein Overlay, das kurz
             // den Fokus nimmt, soll nicht jedes Mal das Feld zeigen
@@ -1919,9 +2069,18 @@ unsafe fn klasse(name: &[u16], proc_: WNDPROC, hinst: HINSTANCE, hintergrund: bo
     RegisterClassW(&wc);
 }
 
-pub fn starten() {
+pub fn starten(nach_update: bool) {
     unsafe {
         let name = w(KLASSE);
+        if nach_update {
+            // Die alte Version beendet sich gerade, kurz auf sie warten
+            for _ in 0..40 {
+                if FindWindowW(name.as_ptr(), null()).is_null() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
         if !FindWindowW(name.as_ptr(), null()).is_null() {
             return; // läuft schon
         }
@@ -1949,6 +2108,10 @@ pub fn starten() {
         SetTimer(hwnd, TIMER_AKKU, 15 * 60 * 1000, None);
         SetTimer(hwnd, TIMER_VOLL, 2000, None);
         SetTimer(hwnd, TIMER_SUCHE, 30 * 1000, None);
+        update::starten(hwnd as usize, zustand::lesen(UPDATE_GEPRUEFT).unwrap_or(0) as u64);
+        if nach_update {
+            neuerungen_zeigen();
+        }
         // MAUS_G4_MS=<ms> ändert den Takt (0 = aus), zum Messen
         let g4_ms = std::env::var("MAUS_G4_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
         if g4_ms > 0 {

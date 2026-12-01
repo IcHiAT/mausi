@@ -137,7 +137,12 @@ pub fn suchen() -> Vec<Platz> {
 pub fn suchen_mit_luecke() -> (Vec<Platz>, bool) {
     let Some(api) = hid_logitech() else { return (Vec::new(), false) };
     let api = Rc::new(api);
-    let infos: Vec<_> = api.device_list().filter(|i| hidpp_schnittstelle(i)).cloned().collect();
+    // Nur Geräte anpingen, die Windows auch als Maus führt (Maus am Kabel oder Empfänger).
+    // Headsets, Lenkräder oder reine Tastaturen von Logitech haben oft dieselbe HID++-Schnittstelle;
+    // Pings an sie ließen auf fremden Rechnern das Headset piepen und die Funkmaus stocken.
+    let maeuse = maus_kennungen();
+    let ist_maus = |i: &hidapi::DeviceInfo| maeuse.contains(&(0, 0)) || maeuse.contains(&(i.vendor_id(), i.product_id()));
+    let infos: Vec<_> = api.device_list().filter(|i| hidpp_schnittstelle(i) && ist_maus(i)).cloned().collect();
     let mut gefunden: Vec<Platz> = Vec::new();
     let mut luecke = false;
     for info in &infos {

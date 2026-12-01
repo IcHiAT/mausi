@@ -11,6 +11,8 @@ mod startmenue;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod winusb;
 
 use hidpp::Maus;
@@ -30,8 +32,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
     {
-        if args.is_empty() {
-            tray::starten();
+        if args.is_empty() || args[0] == "--nach-update" {
+            tray::starten(!args.is_empty());
             return;
         }
         // Programm läuft ohne eigenes Konsolenfenster: Ausgabe an die aufrufende Konsole hängen
