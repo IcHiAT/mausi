@@ -32,8 +32,11 @@ const HELL_LINIE: u32 = 0xC8C8C8;
 pub const KLASSE_OSD: &str = "MausOsd";
 const OSD_B: i32 = 150;
 const OSD_H: i32 = 122;
+/// Breite des Akzentbalkens links; Texte und Werte stehen mittig in der Fläche daneben
+const OSD_BALKEN: i32 = 7;
 /// Höhe der Namenszeile oben in der Einblendung
 const OSD_NAME_H: i32 = 22;
+const OSD_MODUS_H: i32 = 20;
 const OSD_ALPHA: f32 = 240.0;
 const OSD_EIN_MS: f32 = 220.0;
 const OSD_HALTEN_MS: f32 = 2600.0;
@@ -327,7 +330,7 @@ unsafe fn font(cache: &'static std::thread::LocalKey<Cell<HFONT>>, hoehe: i32, g
     cache.get()
 }
 
-/// `modus`: klein unter den Werten, „Desktop“ oder „Vollbild“
+/// `modus`: klein ganz oben, „Desktop“ oder „Vollbild“
 pub unsafe fn osd_zeigen(name: &str, dpi: Option<u32>, hz: Option<u32>, modus: &str, im_spiel: bool) {
     let zahl = |v: Option<u32>| v.map(|x| x.to_string()).unwrap_or("–".into());
     OSD_WERTE.with(|o| *o.borrow_mut() = (name.to_string(), zahl(dpi), zahl(hz), modus.to_string()));
@@ -402,7 +405,7 @@ unsafe fn osd_malen(hwnd: HWND) {
     let r = RECT { left: 0, top: 0, right: OSD_B, bottom: OSD_H };
     FillRect(dc, &r, pinsel(hg));
     FrameRect(dc, &r, pinsel(linie));
-    let balken = RECT { left: 0, top: 0, right: 3, bottom: OSD_H };
+    let balken = RECT { left: 0, top: 0, right: OSD_BALKEN, bottom: OSD_H };
     FillRect(dc, &balken, pinsel(AKZENT));
     SetBkMode(dc, TRANSPARENT as _);
 
@@ -410,29 +413,40 @@ unsafe fn osd_malen(hwnd: HWND) {
     let klein = font(&FONT_KLEIN, 14, 400);
     let alt = SelectObject(dc, gross as HGDIOBJ);
     let (name, dpi, hz, modus) = OSD_WERTE.with(|o| o.borrow().clone());
-    // Oben der Name der Maus, z. B. „PRO X 2“ oder „G400s“
+    // Ganz oben, wofür die Werte gelten
     SelectObject(dc, klein as HGDIOBJ);
     SetTextColor(dc, grau);
-    let mut f = RECT { left: 10, top: 6, right: OSD_B - 6, bottom: 6 + OSD_NAME_H };
+    let mut f = RECT { left: OSD_BALKEN, top: 6, right: OSD_B, bottom: 6 + OSD_MODUS_H };
+    DrawTextW(dc, w(&modus).as_ptr(), -1, &mut f, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+    // Darunter der Name der Maus, z. B. „PRO X 2“ oder „G400s“
+    SelectObject(dc, klein as HGDIOBJ);
+    SetTextColor(dc, grau);
+    let mut f = RECT { left: OSD_BALKEN, top: 6 + OSD_MODUS_H, right: OSD_B, bottom: 6 + OSD_MODUS_H + OSD_NAME_H };
     DrawTextW(dc, w(&name).as_ptr(), -1, &mut f, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-    for (i, (wert, einheit)) in [(dpi, "DPI"), (hz, "Hz")].iter().enumerate() {
-        let oben = 7 + OSD_NAME_H + i as i32 * 34;
+    // Zahlen rechtsbündig, Einheiten linksbündig; beide Spalten zusammen stehen mittig
+    let zeilen = [(dpi, "DPI"), (hz, "Hz")];
+    let breite = |f: HFONT, t: &str| {
+        SelectObject(dc, f as HGDIOBJ);
+        let mut g: SIZE = std::mem::zeroed();
+        let t = w(t);
+        GetTextExtentPoint32W(dc, t.as_ptr(), t.len() as i32 - 1, &mut g);
+        g.cx
+    };
+    let zahl_b = zeilen.iter().map(|z| breite(gross, &z.0)).max().unwrap_or(0);
+    let einheit_b = zeilen.iter().map(|z| breite(klein, z.1)).max().unwrap_or(0);
+    let links = OSD_BALKEN + (OSD_B - OSD_BALKEN - zahl_b - 6 - einheit_b) / 2;
+    for (i, (wert, einheit)) in zeilen.iter().enumerate() {
+        let oben = 7 + OSD_MODUS_H + OSD_NAME_H + i as i32 * 34;
         let unten = oben + 34;
         SelectObject(dc, gross as HGDIOBJ);
         SetTextColor(dc, text);
-        let mut f = RECT { left: 10, top: oben, right: 104, bottom: unten };
+        let mut f = RECT { left: links, top: oben, right: links + zahl_b, bottom: unten };
         DrawTextW(dc, w(wert).as_ptr(), -1, &mut f, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
         SelectObject(dc, klein as HGDIOBJ);
         SetTextColor(dc, grau);
-        let mut f = RECT { left: 110, top: oben + 3, right: OSD_B - 4, bottom: unten };
+        let mut f = RECT { left: links + zahl_b + 6, top: oben + 3, right: OSD_B, bottom: unten };
         DrawTextW(dc, w(einheit).as_ptr(), -1, &mut f, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
     }
-    // Unten klein, wofür die Werte gelten
-    SelectObject(dc, klein as HGDIOBJ);
-    SetTextColor(dc, grau);
-    let oben = 7 + OSD_NAME_H + 2 * 34;
-    let mut f = RECT { left: 10, top: oben, right: OSD_B - 6, bottom: oben + 20 };
-    DrawTextW(dc, w(&modus).as_ptr(), -1, &mut f, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
     SelectObject(dc, alt);
     EndPaint(hwnd, &ps);
 }

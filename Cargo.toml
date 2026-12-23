@@ -1,6 +1,6 @@
 [package]
 name = "maus"
-version = "0.2.10"
+version = "0.2.13"
 edition = "2021"
 description = "DPI und Abfragerate (Hz) von Logitech-Maeusen (HID++) setzen - Tray und Kommandozeile"
 

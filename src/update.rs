@@ -175,9 +175,9 @@ pub fn installieren() -> Result<(), String> {
 
 /// Neuerungen dieser Version, kurz; erscheinen einmal nach einem Update
 pub const NEUES: &[&str] = &[
-    "+ Autoupdate (Einstellungen > Autoupdate)",
-    "* Headset-Piepen bei Maussuche (Fix)",
-    "* Maus-Stocken ohne gefundene Maus (Fix)",
+    "* Einblendung bei jedem Wechsel ins Spiel (Fix)",
+    "* Einblendung: Modus oben, Werte mittig",
+    "* Farbiger Balken breiter",
 ];
 
 /// Laedt eine https-Adresse per WinHTTP (Proxy und Zertifikate wie Windows selbst, folgt Weiterleitungen).

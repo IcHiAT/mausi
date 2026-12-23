@@ -173,8 +173,6 @@ thread_local! {
     static MENU_OFFEN: Cell<bool> = Cell::new(false);
     /// Hz-Messung eingeschaltet: gilt nur, solange das Menü offen ist
     static MESSEN: Cell<bool> = Cell::new(false);
-    /// Prozess des Spiels, für das die Einblendung beim Start schon kam (0 = keins)
-    static SPIEL_GEZEIGT: Cell<u32> = Cell::new(0);
     /// Beginn der letzten Suche (zum Bremsen)
     static LETZTE_SUCHE: Cell<Option<Instant>> = Cell::new(None);
     /// Suchen in Folge ohne Erfolg: die regelmäßige Suche wartet dann immer länger (30 s bis 16 min)
@@ -1937,15 +1935,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let an = vollbild_erkannt();
             auto_update(hwnd, an);
             let gewechselt = spiel_wechseln(an);
-            // Beim Betreten nur einmal pro Spiel einblenden: Alt-Tab oder ein Overlay, das kurz
-            // den Fokus nimmt, soll nicht jedes Mal das Feld zeigen
-            let mut zeigen = true;
-            if an && !gewechselt.is_empty() {
-                let mut pid = 0;
-                GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
-                zeigen = SPIEL_GEZEIGT.replace(pid) != pid;
-            }
-            if let (Some(&k), true) = (gewechselt.first(), zeigen) {
+            if let Some(&k) = gewechselt.first() {
                 let liste = tip_aktualisieren(hwnd, NIM_MODIFY);
                 einblenden(liste.get(k).and_then(|e| e.stand.as_ref()));
             }

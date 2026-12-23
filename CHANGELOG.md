@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.13 (23.12.2026)
+
+- Behoben: Bist du vom Desktop zurück ins Spiel gewechselt, fehlte die Einblendung mit den Spielwerten. Sie kam nur beim ersten Betreten eines Spiels, jetzt kommt sie bei jedem Wechsel, bei dem sich DPI oder Hz ändern. (Fix)
+- Geändert: In der Einblendung steht „Desktop“ bzw. „Vollbild“ jetzt ganz oben, darunter der Name der Maus, dann DPI und Hz.
+- Geändert: DPI und Hz stehen mittig, und der farbige Balken am linken Rand ist breiter.
+
 ## 0.2.10 (01.12.2026)
 
 - Behoben: Auf manchen Rechnern stockte die Maus und im Headset piepte es. Fand Mausi keine Maus oder blieb ein Empfänger ohne Maus, suchte es alle 30 Sekunden und bei jedem An- oder Abstecken neu und fragte dabei *alle* Logitech-Geräte ab, auch Headsets. Jetzt fragt Mausi nur Geräte ab, die Windows als Maus führt, sucht höchstens alle 10 Sekunden und wartet nach jeder vergeblichen Suche länger (bis 16 Minuten).
